@@ -51,55 +51,55 @@ export const OPENAI_CONTENT_PART_FIELDS: Record<string, readonly string[]> = {
 };
 const CLAUDE_TOOL_CHOICE_REQUIRED = "an" + "y";
 
+/** Convert only a thinking toggle or budget that has no explicit effort alongside it. */
+function thinkingEffort(value: unknown): string | undefined {
+  const config =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  if (value === false || config?.type === "disabled") return "none";
+  if (value === true || config?.type === "adaptive") return "medium";
+  if (config?.type !== "enabled") return undefined;
+  const budget = config.budget_tokens;
+  if (budget === undefined) return "medium";
+  if (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0) return undefined;
+  if (budget <= 1024) return "low";
+  if (budget <= 10240) return "medium";
+  if (budget < 131072) return "high";
+  return "xhigh";
+}
+
 /**
- * OpenAI Chat Completions accepts only the flat reasoning_effort carrier.
- * The shared normalizer keeps canonical effort/thinking and nested reasoning until
- * the destination is known; consume those fields without losing explicit intent.
- * Other OpenAI-compatible providers can have their own nested reasoning contract.
+ * The shared normalizer already resolved canonical effort. Chat needs a flat field.
+ * Responses keeps its nested effort and summary, and its translator promotes any flat fallback.
  */
-export function normalizeOpenAIChatReasoning(
-  body: Record<string, unknown>
+export function normalizeOpenAIReasoning(
+  body: Record<string, unknown>,
+  format: "chat" | "responses"
 ): Record<string, unknown> {
-  if (body.effort === undefined && body.reasoning === undefined && body.thinking === undefined) {
+  if (
+    body.effort === undefined &&
+    body.thinking === undefined &&
+    (format === "responses" || body.reasoning === undefined)
+  )
     return body;
-  }
 
   const next = { ...body };
   const reasoning =
     body.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
       ? (body.reasoning as Record<string, unknown>)
       : null;
-  if (next.reasoning_effort === undefined && reasoning?.effort !== undefined) {
-    next.reasoning_effort = reasoning.effort;
-  }
-  // Native/canonical effort already resolved above wins over a thinking toggle.
-  // Enable-only requests use medium; explicit opt-outs must remain none rather
-  // than falling back to a model's potentially enabled reasoning default.
   if (next.reasoning_effort === undefined) {
-    const thinking =
-      body.thinking && typeof body.thinking === "object" && !Array.isArray(body.thinking)
-        ? (body.thinking as Record<string, unknown>)
-        : null;
-    if (body.thinking === false || thinking?.type === "disabled") {
-      next.reasoning_effort = "none";
-    } else if (body.thinking === true || thinking?.type === "adaptive") {
-      next.reasoning_effort = "medium";
-    } else if (thinking?.type === "enabled") {
-      const budget = thinking.budget_tokens;
-      if (budget === undefined) {
-        next.reasoning_effort = "medium";
-      } else if (typeof budget === "number" && Number.isFinite(budget) && budget > 0) {
-        // Same positive-budget buckets as the Claude -> OpenAI translator.
-        if (budget <= 1024) next.reasoning_effort = "low";
-        else if (budget <= 10240) next.reasoning_effort = "medium";
-        else if (budget < 131072) next.reasoning_effort = "high";
-        else next.reasoning_effort = "xhigh";
-      }
+    if (reasoning?.effort === undefined) {
+      const fallback = thinkingEffort(body.thinking);
+      if (fallback !== undefined) next.reasoning_effort = fallback;
+    } else if (format === "chat") {
+      next.reasoning_effort = reasoning.effort;
     }
   }
   delete next.effort;
-  delete next.reasoning;
   delete next.thinking;
+  if (format === "chat") delete next.reasoning;
   return next;
 }
 

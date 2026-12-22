@@ -10,7 +10,7 @@ import {
   enforceCacheControlBlockLimit,
   prepareClaudeRequest,
 } from "./helpers/claudeHelper.ts";
-import { filterToOpenAIFormat, normalizeOpenAIChatReasoning } from "./helpers/openaiHelper.ts";
+import { filterToOpenAIFormat, normalizeOpenAIReasoning } from "./helpers/openaiHelper.ts";
 import {
   providerHonorsOpenAIFormatCacheControl,
   providerAcceptsPromptCacheBreakpoint,
@@ -457,7 +457,16 @@ export function translateRequest(
     targetFormat === FORMATS.OPENAI &&
     normalizedProvider === "openai"
   ) {
-    result = normalizeOpenAIChatReasoning(result);
+    result = normalizeOpenAIReasoning(result, "chat");
+  } else if (
+    normalizedProvider === "openai" &&
+    targetFormat === FORMATS.OPENAI_RESPONSES &&
+    (sourceFormat === FORMATS.OPENAI || sourceFormat === FORMATS.OPENAI_RESPONSES) &&
+    /^(?:openai\/)?gpt-6\.1-terra$/i.test(normalizedModel)
+  ) {
+    // v3.8.55 routes Terra through Responses even for Chat clients. Convert thinking before
+    // Chat translation drops it, and strip router-only fields for native Responses input.
+    result = normalizeOpenAIReasoning(result, "responses");
   }
 
   // Normalize thinking config: remove if lastMessage is not user
@@ -755,7 +764,7 @@ export function translateRequest(
     // #18912: consume any remaining router-only effort/thinking or Responses
     // reasoning before downstream tools/sampling guards consume them.
     if (normalizedProvider === "openai") {
-      result = normalizeOpenAIChatReasoning(result);
+      result = normalizeOpenAIReasoning(result, "chat");
     }
 
     // #2069 — preserve client cache_control breakpoints only for providers that

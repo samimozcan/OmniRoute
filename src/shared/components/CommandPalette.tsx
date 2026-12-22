@@ -154,6 +154,12 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const [preferences, setPreferences] = useState(() =>
     readCommandPalettePreferences(KNOWN_COMMAND_IDS)
   );
+
+  // Changing the order remounts Command to reset its active option. Keep typing and Enter working.
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, [preferences.mostUsedFirst]);
+
   // The palette has no DialogTrigger (Radix's own focus return target) and mounts fresh on
   // open, so the element focused before the first render is the one to return to on close.
   const [opener] = useState<HTMLElement | null>(() => {

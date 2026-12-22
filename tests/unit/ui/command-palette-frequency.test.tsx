@@ -172,6 +172,18 @@ describe("Cmd+K opt-in frequency ordering", () => {
     expect(saved()?.counts.providers).toBe(21);
   });
 
+  it("keeps the current search ready for keyboard navigation after changing the order", async () => {
+    seed({ quota: 9, "costs-quota-share": 1 }, false);
+    const { input } = await openPalette();
+    fireEvent.change(input, { target: { value: "quota" } });
+    fireEvent.click(screen.getByRole("switch", { name: preferenceName }));
+    const search = screen.getByRole("combobox") as HTMLInputElement;
+    expect(search.value).toBe("quota");
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/dashboard/quota");
+  });
+
   it("restores original grouping/order and stops counts when the preference is switched off", async () => {
     seed({ providers: 8 });
     await openPalette();

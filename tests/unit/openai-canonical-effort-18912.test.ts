@@ -13,10 +13,14 @@ const { ensureDbInitialized, resetDbInstance } = await import("../../src/lib/db/
 const { translateRequest } = await import("../../open-sse/translator/index.ts");
 const { FORMATS } = await import("../../open-sse/translator/formats.ts");
 const { prepareUpstreamBody } = await import("../../open-sse/handlers/chatCore/upstreamBody.ts");
+const { resolveChatCoreTargetFormat } =
+  await import("../../open-sse/handlers/chatCore/targetFormat.ts");
 const { DefaultExecutor } = await import("../../open-sse/executors/default.ts");
 const { handleComboChat } = await import("../../open-sse/services/combo.ts");
 
 const MODEL = "gpt-6.1-terra";
+// Keep a real Chat Completions route alongside Terra, which moved to Responses in v3.8.55.
+const CHAT_MODEL = "gpt-5.4";
 const credentials = { apiKey: "offline-test-key" };
 const noop = () => {};
 const log = { info: noop, warn: noop, debug: noop, error: noop };
@@ -49,11 +53,27 @@ function captureUpstream(t: TestContext) {
   // Only the external HTTP boundary is replaced. Translation, attempt guards,
   // executor transforms, and JSON serialization all run as they do in production.
   t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init: RequestInit) => {
-    sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    const body = JSON.parse(String(init.body));
+    sent.push({ url: String(url), body });
+    if (new URL(String(url)).pathname === "/v1/responses") {
+      return Response.json({
+        id: "resp_offline",
+        object: "response",
+        model: body.model,
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "OK", annotations: [] }],
+          },
+        ],
+      });
+    }
     return Response.json({
       id: "chatcmpl-offline-effort",
       object: "chat.completion",
-      model: MODEL,
+      model: body.model,
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
     });
@@ -61,10 +81,22 @@ function captureUpstream(t: TestContext) {
   return sent;
 }
 
-async function dispatchOpenAIChat(body: Record<string, unknown>, model = MODEL) {
+async function dispatchOpenAI(
+  body: Record<string, unknown>,
+  model: string,
+  sourceFormat = FORMATS.OPENAI
+) {
+  const { targetFormat } = resolveChatCoreTargetFormat({
+    provider: "openai",
+    resolvedModel: model,
+    sourceFormat,
+    apiFormat: sourceFormat === FORMATS.OPENAI_RESPONSES ? "responses" : undefined,
+    customModelTargetFormat: undefined,
+    providerSpecificData: undefined,
+  });
   const translatedBody = translateRequest(
-    FORMATS.OPENAI,
-    FORMATS.OPENAI,
+    sourceFormat,
+    targetFormat,
     model,
     structuredClone({ ...body, model }),
     false,
@@ -76,7 +108,7 @@ async function dispatchOpenAIChat(body: Record<string, unknown>, model = MODEL) 
     modelToCall: model,
     originModel: model,
     provider: "openai",
-    targetFormat: FORMATS.OPENAI,
+    targetFormat,
     credentials,
   });
   const result = await new DefaultExecutor("openai").execute({
@@ -92,6 +124,7 @@ const effortCases: Array<{
   name: string;
   fields: Record<string, unknown>;
   expected: string;
+  responsesExpected?: string;
 }> = [
   { name: "canonical high", fields: { effort: "high" }, expected: "high" },
   { name: "canonical none", fields: { effort: "none" }, expected: "none" },
@@ -116,6 +149,7 @@ const effortCases: Array<{
     name: "explicit flat effort overrides nested effort",
     fields: { effort: "high", reasoning_effort: "none", reasoning: { effort: "low" } },
     expected: "none",
+    responsesExpected: "low",
   },
   { name: "thinking true enables reasoning", fields: { thinking: true }, expected: "medium" },
   { name: "thinking false disables reasoning", fields: { thinking: false }, expected: "none" },
@@ -181,15 +215,37 @@ const effortCases: Array<{
   },
 ];
 
-for (const { name, fields, expected } of effortCases) {
-  test(`OpenAI Terra Chat sends only reasoning_effort on the first attempt: ${name}`, async (t) => {
+function assertTerraRequest(
+  sent: Array<{ url: string; body: Record<string, unknown> }>,
+  expected: string
+) {
+  assert.equal(sent.length, 1, "no retry or fallback may mask a malformed request");
+  const { url, body } = sent[0];
+  assert.equal(new URL(url).pathname, "/v1/responses");
+  assert.equal(body.model, MODEL);
+  assert.ok(Array.isArray(body.input) && body.input.length > 0);
+  assert.equal((body.reasoning as { effort?: string } | undefined)?.effort, expected);
+  for (const field of ["effort", "thinking", "reasoning_effort", "messages"]) {
+    assert.equal(Object.hasOwn(body, field), false, field);
+  }
+}
+
+for (const { name, fields, expected, responsesExpected } of effortCases) {
+  test(`Terra uses native Responses on its first attempt: ${name}`, async (t) => {
     const sent = captureUpstream(t);
-    const response = await dispatchOpenAIChat(chatBody(fields));
+    const response = await dispatchOpenAI(chatBody(fields), MODEL);
+    assert.equal(response.status, 200);
+    assertTerraRequest(sent, responsesExpected ?? expected);
+  });
+
+  test(`OpenAI Chat sends only reasoning_effort on the first attempt: ${name}`, async (t) => {
+    const sent = captureUpstream(t);
+    const response = await dispatchOpenAI(chatBody(fields), CHAT_MODEL);
 
     assert.equal(response.status, 200);
     assert.equal(sent.length, 1, "normalization must happen before the first upstream request");
     assert.equal(new URL(sent[0].url).pathname, "/v1/chat/completions");
-    assert.equal(sent[0].body.model, MODEL);
+    assert.equal(sent[0].body.model, CHAT_MODEL);
     assert.equal(
       Object.hasOwn(sent[0].body, "thinking"),
       false,
@@ -214,7 +270,7 @@ test("priority combo sends Terra's normalized effort on its first selected targe
     },
     handleSingleModel: async (body, modelStr) => {
       dispatchedModels.push(modelStr);
-      return dispatchOpenAIChat(body, modelStr.slice("openai/".length));
+      return dispatchOpenAI(body, modelStr.slice("openai/".length));
     },
     settings: {},
     allCombos: [],
@@ -223,11 +279,7 @@ test("priority combo sends Terra's normalized effort on its first selected targe
 
   assert.equal(response.status, 200);
   assert.deepEqual(dispatchedModels, [`openai/${MODEL}`]);
-  assert.equal(sent.length, 1, "no retry or fallback may mask an invalid first request");
-  assert.equal(new URL(sent[0].url).pathname, "/v1/chat/completions");
-  assert.equal(sent[0].body.reasoning_effort, "high");
-  assert.equal(Object.hasOwn(sent[0].body, "effort"), false);
-  assert.equal(Object.hasOwn(sent[0].body, "reasoning"), false);
+  assertTerraRequest(sent, "high");
 });
 
 test("priority combo consumes a thinking-only request before Terra's first upstream call", async (t) => {
@@ -243,7 +295,7 @@ test("priority combo consumes a thinking-only request before Terra's first upstr
     },
     handleSingleModel: async (body, modelStr) => {
       dispatchedModels.push(modelStr);
-      return dispatchOpenAIChat(body, modelStr.slice("openai/".length));
+      return dispatchOpenAI(body, modelStr.slice("openai/".length));
     },
     settings: {},
     allCombos: [],
@@ -252,14 +304,44 @@ test("priority combo consumes a thinking-only request before Terra's first upstr
 
   assert.equal(response.status, 200);
   assert.deepEqual(dispatchedModels, [`openai/${MODEL}`]);
-  assert.equal(sent.length, 1, "no retry or fallback may hide an unsupported thinking field");
-  assert.equal(Object.hasOwn(sent[0].body, "thinking"), false);
-  assert.equal(sent[0].body.reasoning_effort, "medium");
+  assertTerraRequest(sent, "medium");
+});
+
+test("native Terra Responses keeps the nested effort, summary and input", async (t) => {
+  const sent = captureUpstream(t);
+  const reasoning = { effort: "high", summary: "auto" };
+  await dispatchOpenAI(
+    { model: MODEL, input: "Reply with OK.", effort: "low", thinking: false, reasoning },
+    MODEL,
+    FORMATS.OPENAI_RESPONSES
+  );
+  assertTerraRequest(sent, "high");
+  assert.deepEqual(sent[0].body.reasoning, reasoning);
+});
+
+test("Terra keeps tools and explicit opt-out on Responses", async (t) => {
+  const sent = captureUpstream(t);
+  await dispatchOpenAI(
+    chatBody({
+      thinking: false,
+      temperature: 0.3,
+      tools: [
+        {
+          type: "function",
+          function: { name: "lookup", parameters: { type: "object", properties: {} } },
+        },
+      ],
+    }),
+    MODEL
+  );
+  assertTerraRequest(sent, "none");
+  assert.equal(sent[0].body.temperature, 0.3);
+  assert.equal((sent[0].body.tools as { name: string }[])[0].name, "lookup");
 });
 
 test("canonical effort cannot restore reasoning removed by the OpenAI function-tools guard", async (t) => {
   const sent = captureUpstream(t);
-  await dispatchOpenAIChat(
+  await dispatchOpenAI(
     chatBody({
       effort: "high",
       tools: [
@@ -268,7 +350,8 @@ test("canonical effort cannot restore reasoning removed by the OpenAI function-t
           function: { name: "lookup", parameters: { type: "object", properties: {} } },
         },
       ],
-    })
+    }),
+    CHAT_MODEL
   );
 
   assert.equal(sent.length, 1);
@@ -281,7 +364,7 @@ test("canonical effort cannot restore reasoning removed by the OpenAI function-t
 for (const thinking of [true, false]) {
   test(`thinking=${thinking} respects the OpenAI function-tools and sampling guards`, async (t) => {
     const sent = captureUpstream(t);
-    await dispatchOpenAIChat(
+    await dispatchOpenAI(
       chatBody({
         thinking,
         temperature: 0.3,
@@ -291,7 +374,8 @@ for (const thinking of [true, false]) {
             function: { name: "lookup", parameters: { type: "object", properties: {} } },
           },
         ],
-      })
+      }),
+      CHAT_MODEL
     );
 
     assert.equal(sent.length, 1);
@@ -304,7 +388,7 @@ for (const thinking of [true, false]) {
 
 test("thinking false remains an explicit opt-out on a tool-result continuation", async (t) => {
   const sent = captureUpstream(t);
-  await dispatchOpenAIChat(
+  await dispatchOpenAI(
     chatBody({
       thinking: false,
       messages: [
@@ -318,20 +402,19 @@ test("thinking false remains an explicit opt-out on a tool-result continuation",
         },
         { role: "tool", tool_call_id: "call_lookup", content: "The answer is 42." },
       ],
-    })
+    }),
+    MODEL
   );
 
-  assert.equal(sent.length, 1);
-  assert.equal(Object.hasOwn(sent[0].body, "thinking"), false);
-  assert.equal(sent[0].body.reasoning_effort, "none");
+  assertTerraRequest(sent, "none");
 });
 
 test("OpenAI Chat translation does not invent an effort when none was requested", () => {
   const result = translateRequest(
     FORMATS.OPENAI,
     FORMATS.OPENAI,
-    MODEL,
-    chatBody(),
+    CHAT_MODEL,
+    chatBody({ model: CHAT_MODEL }),
     false,
     null,
     "openai"
