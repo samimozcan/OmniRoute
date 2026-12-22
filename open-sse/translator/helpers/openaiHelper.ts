@@ -1,5 +1,6 @@
 // OpenAI helper functions for translator
 
+import { isAdaptiveEffort } from "../../services/adaptiveEffort.ts";
 import { geminiFunctionParameters } from "./geminiFunctionParameters.ts";
 
 // Valid OpenAI content block types
@@ -89,7 +90,8 @@ export function normalizeOpenAIReasoning(
     body.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
       ? (body.reasoning as Record<string, unknown>)
       : null;
-  if (next.reasoning_effort === undefined) {
+  // Preserve explicit controls before flattening removes the fields used by wireAdaptiveEffort.
+  if (next.reasoning_effort === undefined || isAdaptiveEffort(next.reasoning_effort)) {
     if (reasoning?.effort === undefined) {
       const fallback = thinkingEffort(body.thinking);
       if (fallback !== undefined) next.reasoning_effort = fallback;

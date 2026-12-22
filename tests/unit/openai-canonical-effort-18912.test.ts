@@ -151,6 +151,16 @@ const effortCases: Array<{
     expected: "none",
     responsesExpected: "low",
   },
+  {
+    name: "concrete nested effort takes precedence over flat auto",
+    fields: { reasoning_effort: "auto", reasoning: { effort: "high" } },
+    expected: "high",
+  },
+  {
+    name: "explicit thinking opt-out takes precedence over flat auto",
+    fields: { reasoning_effort: "auto", thinking: false },
+    expected: "none",
+  },
   { name: "thinking true enables reasoning", fields: { thinking: true }, expected: "medium" },
   { name: "thinking false disables reasoning", fields: { thinking: false }, expected: "none" },
   {
