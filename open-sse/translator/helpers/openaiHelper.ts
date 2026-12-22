@@ -1,5 +1,6 @@
 // OpenAI helper functions for translator
 
+import { isAdaptiveEffort } from "../../services/adaptiveEffort.ts";
 import { geminiFunctionParameters } from "./geminiFunctionParameters.ts";
 
 // Valid OpenAI content block types
@@ -50,6 +51,59 @@ export const OPENAI_CONTENT_PART_FIELDS: Record<string, readonly string[]> = {
   fallback: [],
 };
 const CLAUDE_TOOL_CHOICE_REQUIRED = "an" + "y";
+
+/** Convert only a thinking toggle or budget that has no explicit effort alongside it. */
+function thinkingEffort(value: unknown): string | undefined {
+  const config =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  if (value === false || config?.type === "disabled") return "none";
+  if (value === true || config?.type === "adaptive") return "medium";
+  if (config?.type !== "enabled") return undefined;
+  const budget = config.budget_tokens;
+  if (budget === undefined) return "medium";
+  if (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0) return undefined;
+  if (budget <= 1024) return "low";
+  if (budget <= 10240) return "medium";
+  if (budget < 131072) return "high";
+  return "xhigh";
+}
+
+/**
+ * The shared normalizer already resolved canonical effort. Chat needs a flat field.
+ * Responses keeps its nested effort and summary, and its translator promotes any flat fallback.
+ */
+export function normalizeOpenAIReasoning(
+  body: Record<string, unknown>,
+  format: "chat" | "responses"
+): Record<string, unknown> {
+  if (
+    body.effort === undefined &&
+    body.thinking === undefined &&
+    (format === "responses" || body.reasoning === undefined)
+  )
+    return body;
+
+  const next = { ...body };
+  const reasoning =
+    body.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
+      ? (body.reasoning as Record<string, unknown>)
+      : null;
+  // Preserve explicit controls before flattening removes the fields used by wireAdaptiveEffort.
+  if (next.reasoning_effort === undefined || isAdaptiveEffort(next.reasoning_effort)) {
+    if (reasoning?.effort === undefined) {
+      const fallback = thinkingEffort(body.thinking);
+      if (fallback !== undefined) next.reasoning_effort = fallback;
+    } else if (format === "chat") {
+      next.reasoning_effort = reasoning.effort;
+    }
+  }
+  delete next.effort;
+  delete next.thinking;
+  if (format === "chat") delete next.reasoning;
+  return next;
+}
 
 // Filter messages to OpenAI standard format
 // Remove: redacted_thinking, and other non-OpenAI blocks
