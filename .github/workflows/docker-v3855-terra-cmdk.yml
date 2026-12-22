@@ -348,3 +348,5 @@ jobs:
           path: ${{ runner.temp }}/publication
           if-no-files-found: error
           retention-days: 30
+
+# Explicit build trigger: reviewed v3.8.55 source and release gates remain unchanged.
