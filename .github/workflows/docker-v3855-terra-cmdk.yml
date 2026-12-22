@@ -39,8 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           node -e 'require("node:assert/strict").equal(require("./package.json").version, "3.8.55")'
-          git fetch --no-tags --depth=1 origin 68ed1a40e233b5a8991c3a1107890b6098bf76e0
-          git diff --exit-code 68ed1a40e233b5a8991c3a1107890b6098bf76e0 HEAD -- open-sse src tests Dockerfile package.json package-lock.json
+          git fetch --no-tags --depth=1 origin 083696ad75f44a24d5b05232ca4e0da4e9e978fe
+          git diff --exit-code 083696ad75f44a24d5b05232ca4e0da4e9e978fe HEAD -- open-sse src tests Dockerfile package.json package-lock.json
           test ! -f open-sse/services/usage/openaiAdmin.ts
           test ! -f open-sse/services/usage/openaiRateLimits.ts
           test ! -f .github/workflows/fork-provider-resource-image.yml
@@ -53,6 +53,7 @@ jobs:
           npm run typecheck:core > "$RUNNER_TEMP/verification/typecheck.log" 2>&1 || { cat "$RUNNER_TEMP/verification/typecheck.log"; exit 1; }
           node --import tsx/esm --import ./open-sse/utils/setupPolyfill.ts --import ./tests/_setup/isolateDataDir.ts --test --test-force-exit \
             tests/unit/openai-canonical-effort-18912.test.ts \
+            tests/unit/adaptive-effort-openai-wire.test.ts \
             tests/unit/effort-thinking-standardization-6241.test.ts \
             tests/unit/chatcore-upstream-body.test.ts \
             tests/unit/translator-strip-client-metadata-1157.test.ts \
@@ -102,7 +103,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/broad"
           git rev-parse HEAD > "$RUNNER_TEMP/broad/source-sha.txt"
           result=0
-          timeout --signal=TERM --kill-after=30s 18m npm test > "$RUNNER_TEMP/broad/npm-test.log" 2>&1 || result=$?
+          # Wait for Node's interrupted test workers to flush the summary after npm exits.
+          # pipefail keeps the timeout or failure status even when the log writer succeeds.
+          timeout --signal=TERM --kill-after=30s 18m npm test 2>&1 | cat > "$RUNNER_TEMP/broad/npm-test.log" || result=$?
           echo "$result" > "$RUNNER_TEMP/broad/exit-code.txt"
           tail -n 100 "$RUNNER_TEMP/broad/npm-test.log"
           printf 'Full npm test exit: %s. Exit 124 means incomplete timeout, not success.\n' "$result" >> "$GITHUB_STEP_SUMMARY"
@@ -113,6 +116,7 @@ jobs:
           import { stripVTControlCharacters } from "node:util";
           const log = stripVTControlCharacters(readFileSync(process.argv[2], "utf8"));
           const counts = Array.from(log.matchAll(/^(?:ℹ|#) fail (\d+)\s*$/gm), m => Number(m[1]));
+          console.log(log.match(/^(?:ℹ|#) (?:pass|fail|cancelled) \d+$/gm)?.join("\n") ?? "No summary");
           if (!counts.length || counts.some(n => n > 0) || !/^(?:ℹ|#) pass [1-9]\d*$/m.test(log)) {
             throw new Error("Tests failed or no usable test summary was recorded before timeout");
           }
