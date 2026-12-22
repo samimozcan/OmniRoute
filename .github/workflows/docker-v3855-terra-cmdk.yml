@@ -39,8 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           node -e 'require("node:assert/strict").equal(require("./package.json").version, "3.8.55")'
-          git fetch --no-tags --depth=1 origin aa8bc6b99986e2722cf3aa3af597649702353d96
-          git diff --exit-code aa8bc6b99986e2722cf3aa3af597649702353d96 HEAD -- open-sse src tests Dockerfile package.json package-lock.json
+          git fetch --no-tags --depth=1 origin 68ed1a40e233b5a8991c3a1107890b6098bf76e0
+          git diff --exit-code 68ed1a40e233b5a8991c3a1107890b6098bf76e0 HEAD -- open-sse src tests Dockerfile package.json package-lock.json
           test ! -f open-sse/services/usage/openaiAdmin.ts
           test ! -f open-sse/services/usage/openaiRateLimits.ts
           test ! -f .github/workflows/fork-provider-resource-image.yml
@@ -98,17 +98,26 @@ jobs:
           cache: 'false'
       - name: Run the unchanged repository test command with a bounded wall clock
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/broad"
           git rev-parse HEAD > "$RUNNER_TEMP/broad/source-sha.txt"
-          timeout --signal=TERM --kill-after=30s 18m npm test > "$RUNNER_TEMP/broad/npm-test.log" 2>&1
-          result=$?
+          result=0
+          timeout --signal=TERM --kill-after=30s 18m npm test > "$RUNNER_TEMP/broad/npm-test.log" 2>&1 || result=$?
           echo "$result" > "$RUNNER_TEMP/broad/exit-code.txt"
           tail -n 100 "$RUNNER_TEMP/broad/npm-test.log"
           printf 'Full npm test exit: %s. Exit 124 means incomplete timeout, not success.\n' "$result" >> "$GITHUB_STEP_SUMMARY"
-          # Timeouts are recorded as incomplete, not a passing full suite. Other failures block publication.
-          if [ "$result" = 124 ]; then exit 0; fi
-          exit "$result"
+          if [ "$result" != 124 ]; then exit "$result"; fi
+          # A timeout may interrupt the runner after a real test has already failed.
+          node --input-type=module - "$RUNNER_TEMP/broad/npm-test.log" <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { stripVTControlCharacters } from "node:util";
+          const log = stripVTControlCharacters(readFileSync(process.argv[2], "utf8"));
+          const counts = Array.from(log.matchAll(/^(?:ℹ|#) fail (\d+)\s*$/gm), m => Number(m[1]));
+          if (!counts.length || counts.some(n => n > 0) || !/^(?:ℹ|#) pass [1-9]\d*$/m.test(log)) {
+            throw new Error("Tests failed or no usable test summary was recorded before timeout");
+          }
+          NODE
+          echo "::warning::Full npm test incomplete after 18 minutes. See the uploaded test log."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -309,6 +318,14 @@ jobs:
                   result.append({'platform': 'linux/' + p['architecture'], 'manifest': item['digest'], 'config': config_digest})
               return digest, sorted(result, key=lambda x: x['platform'])
 
+          codes = {}
+          for kind, expected in [('release', '07315b10ac3293c54187b125a8041b097937bd19'), ('candidate', source)]:
+              folder = Path(os.environ['RUNNER_TEMP']) / 'broad' / ('v3855-broad-' + kind)
+              assert (folder / 'source-sha.txt').read_text().strip() == expected, kind
+              code = int((folder / 'exit-code.txt').read_text())
+              assert code in (0, 124), kind
+              codes[kind] = 'passed' if code == 0 else 'incomplete (timeout)'
+
           if sys.argv[1] == 'before':
               assert all(optional_tag(tag) is None for tag in tags), 'Refusing to overwrite an existing source tag'
               for var, arch in [('AMD64_DIGEST', 'amd64'), ('ARM64_DIGEST', 'arm64')]:
@@ -322,11 +339,6 @@ jobs:
               assert checks[0] == checks[1], 'Published tags differ'
               digest, items = checks[0]
               assert [i['platform'] for i in items] == ['linux/amd64', 'linux/arm64']
-              codes = {}
-              for kind in ['release', 'candidate']:
-                  code = int((Path(os.environ['RUNNER_TEMP']) / 'broad' / ('v3855-broad-' + kind) / 'exit-code.txt').read_text())
-                  assert code in (0, 124)
-                  codes[kind] = 'passed' if code == 0 else 'incomplete (timeout)'
               result = {'image': os.environ['IMAGE_NAME'], 'tag': tags[0], 'sha_tag': tags[1],
                         'digest': digest, 'source': source, 'platforms': items, 'full_suite': codes,
                         'previous_tags_unchanged': previous, 'deployed': False}
@@ -348,5 +360,3 @@ jobs:
           path: ${{ runner.temp }}/publication
           if-no-files-found: error
           retention-days: 30
-
-# Explicit build trigger: reviewed v3.8.55 source and release gates remain unchanged.
