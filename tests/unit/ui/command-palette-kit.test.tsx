@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import messages from "../../../src/i18n/messages/en.json";
 import type { SidebarSectionChild } from "@/shared/constants/sidebarVisibility";
@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const { default: CommandPalette } = await import("@/shared/components/CommandPalette");
-const { SIDEBAR_SECTIONS } = await import("@/shared/constants/sidebarVisibility");
+const { SIDEBAR_SECTIONS, getSectionItems } = await import("@/shared/constants/sidebarVisibility");
 const en = messages as unknown as {
   sidebar: Record<string, string> & {
     noResults: string;
@@ -140,9 +140,9 @@ describe("CommandPalette on the kit Dialog", () => {
     const label = en.sidebar[groupItem.i18nKey] ?? groupItem.labelFallback ?? groupItem.id;
     expect(screen.getByRole("option", { name: new RegExp(escapeRegExp(label)) })).not.toBeNull();
 
-    const subtitled = SIDEBAR_SECTIONS.flatMap((candidate) => candidate.children)
-      .flatMap((child) => ("type" in child && child.type === "group" ? child.items : [child]))
-      .find((item) => "subtitleKey" in item && item.subtitleKey && en.sidebar[item.subtitleKey])!;
+    const subtitled = SIDEBAR_SECTIONS.flatMap(getSectionItems).find(
+      (item) => item.subtitleKey && en.sidebar[item.subtitleKey]
+    )!;
     const subtitle = en.sidebar[subtitled.subtitleKey!];
     fireEvent.change(input, { target: { value: subtitle } });
     const row = screen
@@ -297,11 +297,10 @@ describe("CommandPalette on the kit Dialog", () => {
       // After the list and the empty state, as the kit asks.
       expect(command.lastElementChild).toBe(footer);
       // Three hints: move, open, close. Every key cap outside the search field is in the footer.
-      expect(Array.from(footer.children).map((hint) => hint.textContent)).toEqual([
-        "↑↓navigate",
-        "↵open",
-        "Escclose",
-      ]);
+      const hints = Array.from(footer.children).filter((child) => child.querySelector("kbd"));
+      expect(hints.map((hint) => hint.textContent)).toEqual(["↑↓navigate", "↵open", "Escclose"]);
+      const switchInput = within(footer).getByRole("switch", { name: "Most used first" });
+      expect(fireEvent.mouseDown(switchInput)).toBe(true);
       expect(footer.querySelectorAll("[data-slot=kbd]")).toHaveLength(4);
       expect(dialog.querySelectorAll("[data-slot=kbd]")).toHaveLength(5);
       // No hand-set size or border: the footer's type and separator are the kit's.

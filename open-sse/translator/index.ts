@@ -12,7 +12,7 @@ import {
   enforceCacheControlBlockLimit,
   prepareClaudeRequest,
 } from "./helpers/claudeHelper.ts";
-import { filterToOpenAIFormat } from "./helpers/openaiHelper.ts";
+import { filterToOpenAIFormat, normalizeOpenAIReasoning } from "./helpers/openaiHelper.ts";
 import { raiseResponsesOutputFloor } from "../utils/responsesOutputFloor.ts";
 import { foldResponsesOutputLimit } from "./helpers/outputLimitFields.ts";
 import { flattenRequestToolsInPlace } from "./helpers/responsesToolFlatten.ts";
@@ -523,6 +523,25 @@ export function translateRequest(
   );
   result = applyReasoningRuleDirective(result);
 
+  // On OpenAI Chat passthrough, thinking is request-level reasoning intent.
+  // Consume it before Claude's turn-level cleanup can drop it on a tool result.
+  if (
+    sourceFormat === FORMATS.OPENAI &&
+    targetFormat === FORMATS.OPENAI &&
+    normalizedProvider === "openai"
+  ) {
+    result = normalizeOpenAIReasoning(result, "chat");
+  } else if (
+    normalizedProvider === "openai" &&
+    targetFormat === FORMATS.OPENAI_RESPONSES &&
+    (sourceFormat === FORMATS.OPENAI || sourceFormat === FORMATS.OPENAI_RESPONSES) &&
+    /^(?:openai\/)?gpt-6\.1-terra$/i.test(normalizedModel)
+  ) {
+    // v3.8.55 routes Terra through Responses even for Chat clients. Convert thinking before
+    // Chat translation drops it, and strip router-only fields for native Responses input.
+    result = normalizeOpenAIReasoning(result, "responses");
+  }
+
   // Normalize thinking config: remove if lastMessage is not user
   normalizeThinkingConfig(result);
 
@@ -832,6 +851,12 @@ export function translateRequest(
   // Always normalize to clean OpenAI format when target is OpenAI
   // This handles hybrid requests (e.g., OpenAI messages + Claude tools)
   if (targetFormat === FORMATS.OPENAI) {
+    // #18912: consume any remaining router-only effort/thinking or Responses
+    // reasoning before downstream tools/sampling guards consume them.
+    if (normalizedProvider === "openai") {
+      result = normalizeOpenAIReasoning(result, "chat");
+    }
+
     // #2069 — preserve client cache_control breakpoints only for providers that
     // honor explicit OpenAI-format markers (DashScope/alibaba, Xiaomi MiMo) when
     // requested upstream; generic/implicit-cache OpenAI providers stay stripped.
