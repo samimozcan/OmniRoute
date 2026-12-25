@@ -1686,6 +1686,7 @@
     "settingsModalityBridge": "Modality Köprüsü",
     "settingsModalityBridgeSubtitle": "Görüntü/ses → yalnızca metin modelleri için metin yedeği",
     "commandPalette": {
+      "mostUsedFirst": "En çok kullanılanlar önce",
       "title": "Komut paleti",
       "searchPlaceholder": "Sayfaları, ayarları, araçları ara...",
       "clearSearch": "Aramayı Temizle",
@@ -4247,6 +4248,8 @@
     "resultNeedsSwitch": "Kısıtlı erişime geçirilmesi gerekiyor"
   },
   "combos": {
+    "builderEndpointEmpty": "Bu endpoint için yapılandırılmış model bulunamadı. Uyumlu bir sağlayıcı bağlayın veya endpoint sekmesini değiştirin.",
+    "builderAuxLoadFailed": "Bazı yardımcı veriler yüklenemedi. Model kataloğu kullanılabilir durumda.",
     "title": "Kombolar",
     "description": "Ağırlıklı yönlendirme ve yedek model desteğiyle model komboları oluşturun",
     "autoCatalogTitle": "Otomatik yönlendirme kataloğu",

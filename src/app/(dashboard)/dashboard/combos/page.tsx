@@ -163,6 +163,7 @@ import {
   type ComboEndpoint,
 } from "@omniroute/open-sse/config/comboEndpoints.ts";
 import { useConfirmDialog } from "@/shared/hooks/useConfirmDialog";
+import { loadComboBuilderModalData } from "@/lib/combos/builderModalData";
 
 const ModelSelectModal = dynamic(() => import("@/shared/components/ModelSelectModal"), {
   ssr: false,
@@ -2597,7 +2598,8 @@ function ComboFormModal({
     [hiddenComboRefs, combo?.hiddenMembers, activeEndpoint]
   );
   const [builderLoading, setBuilderLoading] = useState(false);
-  const [builderLoadError, setBuilderLoadError] = useState(false);
+  const [builderLoadError, setBuilderLoadError] = useState("");
+  const [builderAuxLoadError, setBuilderAuxLoadError] = useState(false);
   const [builderProviderId, setBuilderProviderId] = useState("");
   const [builderModelId, setBuilderModelId] = useState("");
   const [builderConnectionId, setBuilderConnectionId] = useState(COMBO_BUILDER_AUTO_CONNECTION);
@@ -3008,24 +3010,15 @@ function ComboFormModal({
 
   const fetchModalData = async () => {
     setBuilderLoading(true);
-    setBuilderLoadError(false);
+    setBuilderLoadError("");
+    setBuilderAuxLoadError(false);
     try {
-      const [aliasesRes, nodesRes, pricingRes, builderRes] = await Promise.all([
-        fetch("/api/models/alias"),
-        fetch("/api/provider-nodes"),
-        fetch("/api/pricing"),
-        fetch("/api/combos/builder/options"),
-      ]);
-
-      if (!aliasesRes.ok || !nodesRes.ok || !builderRes.ok) {
-        throw new Error(
-          `Failed to fetch data: aliases=${aliasesRes.status}, nodes=${nodesRes.status}, builder=${builderRes.status}`
-        );
+      const { aliasesData, nodesData, pricingData, builderData, optionalFailures } =
+        await loadComboBuilderModalData();
+      setBuilderAuxLoadError(optionalFailures.length > 0);
+      if (optionalFailures.length > 0) {
+        console.warn("Some combo builder supporting endpoints failed:", optionalFailures);
       }
-      const pricingData = pricingRes.ok ? await pricingRes.json() : {};
-      const builderData = builderRes.ok ? await builderRes.json() : {};
-
-      const [aliasesData, nodesData] = await Promise.all([aliasesRes.json(), nodesRes.json()]);
       setPricingByProvider(
         pricingData && typeof pricingData === "object" && !Array.isArray(pricingData)
           ? pricingData
@@ -3043,7 +3036,7 @@ function ComboFormModal({
       );
     } catch (error) {
       console.error("Error fetching modal data:", error);
-      setBuilderLoadError(true);
+      setBuilderLoadError(error instanceof Error ? error.message : tc("failedToLoad"));
       setBuilderOptions({ providers: [], comboRefs: [] });
       setStaleModels(new Set());
       setHiddenComboRefs(null);
@@ -4105,6 +4098,39 @@ function ComboFormModal({
                   </div>
                 )}
 
+                {!builderLoading && builderLoadError && (
+                  <Notice variant="warning" data-testid="combo-builder-catalog-load-error">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{tc("failedToLoad")}: {builderLoadError}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void fetchModalData()}
+                      >
+                        {tc("retry")}
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
+                {!builderLoading && !builderLoadError && builderAuxLoadError && (
+                  <Notice variant="warning" data-testid="combo-builder-partial-load">
+                    {getI18nOrFallback(
+                      t,
+                      "builderAuxLoadFailed",
+                      "Some supporting data could not be loaded. The model catalog is still available."
+                    )}
+                  </Notice>
+                )}
+                {!builderLoading && !builderLoadError && builderProviders.length === 0 && (
+                  <Notice variant="warning" data-testid="combo-builder-endpoint-empty">
+                    {getI18nOrFallback(
+                      t,
+                      "builderEndpointEmpty",
+                      "No configured provider has models for this endpoint. Connect a compatible provider or switch the endpoint tab."
+                    )}
+                  </Notice>
+                )}
                 <GlobalModelSearchPanel
                   builderSelectionMode={builderSelectionMode}
                   onSelectionModeChange={setBuilderSelectionMode}

@@ -1686,6 +1686,7 @@
     "settingsModalityBridge": "Modality Bridge",
     "settingsModalityBridgeSubtitle": "Image/audio → text fallback for text-only models",
     "commandPalette": {
+      "mostUsedFirst": "Most used first",
       "title": "Command palette",
       "searchPlaceholder": "Search pages, settings, tools...",
       "clearSearch": "Clear search",
@@ -4247,6 +4248,8 @@
     "resultNeedsSwitch": "Needs switch to restricted"
   },
   "combos": {
+    "builderEndpointEmpty": "No configured provider has models for this endpoint. Connect a compatible provider or switch the endpoint tab.",
+    "builderAuxLoadFailed": "Some supporting data could not be loaded. The model catalog is still available.",
     "title": "Combos",
     "description": "Create model combos with weighted routing and fallback support",
     "autoCatalogTitle": "Auto-routing catalog",

@@ -1686,6 +1686,7 @@
     "settingsModalityBridge": "Ponte de Modalidade",
     "settingsModalityBridgeSubtitle": "Fallback de imagem/áudio → texto para modelos apenas de texto",
     "commandPalette": {
+      "mostUsedFirst": "Mais usados primeiro",
       "title": "Paleta de Comandos",
       "searchPlaceholder": "Pesquisar páginas, configurações, ferramentas...",
       "clearSearch": "Limpar pesquisa",
@@ -4247,6 +4248,8 @@
     "resultNeedsSwitch": "Precisa mudar para restrito"
   },
   "combos": {
+    "builderEndpointEmpty": "Nenhum provedor configurado tem modelos para este endpoint. Conecte um provedor compatível ou altere a aba.",
+    "builderAuxLoadFailed": "Alguns dados auxiliares não foram carregados. O catálogo de modelos continua disponível.",
     "title": "Combinações",
     "description": "Crie combos de modelos com roteamento ponderado e suporte a fallback",
     "autoCatalogTitle": "Catálogo de roteamento automático",

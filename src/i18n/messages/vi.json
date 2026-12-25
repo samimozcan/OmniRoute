@@ -1686,6 +1686,7 @@
     "settingsModalityBridge": "Cầu Kết Nối Modality",
     "settingsModalityBridgeSubtitle": "Chuyển đổi hình ảnh/âm thanh → văn bản cho các mô hình chỉ văn bản",
     "commandPalette": {
+      "mostUsedFirst": "Ưu tiên mục dùng nhiều",
       "title": "Bảng lệnh",
       "searchPlaceholder": "Tìm kiếm trang, cài đặt, công cụ...",
       "clearSearch": "Xóa tìm kiếm",
@@ -4247,6 +4248,8 @@
     "resultNeedsSwitch": "Cần chuyển sang chế độ hạn chế"
   },
   "combos": {
+    "builderEndpointEmpty": "Không có nhà cung cấp đã cấu hình nào có mô hình cho endpoint này. Hãy kết nối nhà cung cấp tương thích hoặc đổi thẻ endpoint.",
+    "builderAuxLoadFailed": "Không thể tải một số dữ liệu bổ trợ. Danh mục mô hình vẫn khả dụng.",
     "title": "Combo",
     "description": "Tạo các combo mô hình với hỗ trợ định tuyến có trọng số và dự phòng",
     "autoCatalogTitle": "Danh mục định tuyến tự động",
